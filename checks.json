@@ -18,13 +18,13 @@
         "[パブリッククライアント PKCE=false] 攻撃者が /token を直接呼ぶ → access_token 発行",
         "[パブリッククライアント PKCE=true] 攻撃者が /token を直接呼ぶ → invalid_grant（code_verifier 不一致）",
         "[ダウングレード対策=false] → ログイン成立：セッション victim-session が attacker として扱われる",
-        "[ダウングレード対策=true] → トークン取得に失敗：invalid_grant（PKCE ダウングレード）",
+        "[ダウングレード対策=true] → トークン取得に失敗：invalid_grant（PKCE ダウングレードアタック）",
         "[PKCE 必須] → 認可リクエストで拒否：invalid_request（code_challenge が無い）",
         "同じ code で 2 回目 → invalid_grant（code 再利用。発行済みトークンを失効）",
         "1 回目の access_token → 失効",
         "redirect_uri を /callback2 に変えて交換 → invalid_grant（redirect_uri が認可リクエストと違う）",
-        "[iss検証=false] → トークン取得に失敗：invalid_grant。攻撃者の認可サーバに届いた code 1 個",
-        "[iss検証=true] → iss 不一致で拒否（code を送らない）。攻撃者の認可サーバに届いた code 0 個"
+        "[iss検証=false] → トークン取得に失敗：invalid_grant。攻撃者の認可サーバーに届いた code 1 個",
+        "[iss検証=true] → iss 不一致で拒否（code を送らない）。攻撃者の認可サーバーに届いた code 0 個"
       ]
     },
     {

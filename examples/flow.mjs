@@ -1,7 +1,7 @@
-// 認可コードフローの再現スクリプト。認可サーバ（AS）とクライアントを関数で書き、
+// 認可コードフローの再現スクリプト。認可サーバー（AS）とクライアントを関数で書き、
 // 診断で送るリクエストを 1 つずつ投げて、脆弱な設定と正しい設定で結果を比べる。
 //   node examples/flow.mjs
-// HTTP は使わない。302 の Location は文字列で返し、ブラウザの役は呼び出し側が担う。
+// HTTP は使わない。302 の Location は文字列で返し、Web ブラウザの役は呼び出し側が担う。
 import { createHash, randomBytes } from 'node:crypto';
 
 // 32 バイトで 43 文字。code_verifier は RFC 7636 §4.1 で 43〜128 文字
@@ -18,7 +18,7 @@ function makeAS({ issuer = 'https://as.example', redirectMatch = 'exact', pkceDo
     if (redirectMatch === 'contains') return uri.includes(reg);
     // 「*」を「/ も含む任意の文字列」として扱う、誤ったワイルドカード照合
     if (redirectMatch === 'wildcard') return new RegExp(`^${reg.split('*').map((s) => s.replace(/[.?+^$()[\]{}|\\/]/g, '\\$&')).join('.*')}$`).test(uri);
-    // RFC 8252 §7.3：ループバック IP の redirect URI だけ、ポートの違いを許す
+    // RFC 8252 §7.3：ループバック IP のリダイレクト URI だけ、ポートの違いを許す
     return uri.replace(/^http:\/\/127\.0\.0\.1:\d+\//, 'http://127.0.0.1/') === reg;
   };
   return {
@@ -46,7 +46,7 @@ function makeAS({ issuer = 'https://as.example', redirectMatch = 'exact', pkceDo
         if (!code_verifier || s256(code_verifier) !== c.code_challenge) return { error: 'invalid_grant（code_verifier 不一致）' };
       } else if (code_verifier && !pkceDowngrade) {
         // RFC 9700 §4.8.2：code_challenge なしで発行した code を、code_verifier 付きで交換させない
-        return { error: 'invalid_grant（PKCE ダウングレード）' };
+        return { error: 'invalid_grant（PKCE ダウングレードアタック）' };
       }
       c.used = true;
       const access_token = rand();
@@ -60,7 +60,7 @@ function makeAS({ issuer = 'https://as.example', redirectMatch = 'exact', pkceDo
 
 // クライアント（RP）。セッションごとに state と code_verifier を持ち、/callback で照合する
 function makeClient(servers, { checkState = true, usePkce = true, checkIss = true } = {}) {
-  // 複数の認可サーバを使うクライアントは、フローを始めた先を覚えておく
+  // 複数の認可サーバーを使うクライアントは、認可フローを始めた先を覚えておく
   servers = [servers].flat();
   const sessions = new Map();
   let tokenRequests = 0;
@@ -116,13 +116,13 @@ show('[exact] http://127.0.0.1:51004/cb', authz(makeAS(), { client_id: 'app', re
 console.log('## CSRF');
 for (const opt of [{ checkState: false, usePkce: false }, { checkState: false, usePkce: true }, { checkState: true, usePkce: false }]) {
   const as = makeAS(); const app = makeClient(as, opt);
-  app.start('victim-session'); // 被害者も自分のフローを始めている
+  app.start('victim-session'); // 被害者も自分の認可フローを始めている
   const attackerReq = app.start('attacker-session');
   const loc = as.authorize({ ...attackerReq, user: 'attacker' }).location; // 攻撃者は /callback を踏まずに止める
   show(`[state検証=${opt.checkState} PKCE=${opt.usePkce}]`, app.callback('victim-session', loc));
 }
 
-console.log('## 認可コードの注入');
+console.log('## 認可コードインジェクション');
 for (const opt of [{ checkState: true, usePkce: false }, { checkState: true, usePkce: true }]) {
   const as = makeAS(); const app = makeClient(as, opt);
   const victimLoc = as.authorize({ ...app.start('victim-session'), user: 'victim' }).location; // Referer などで漏えいした
@@ -130,7 +130,7 @@ for (const opt of [{ checkState: true, usePkce: false }, { checkState: true, use
   const injected = victimLoc.replace(/state=[^&]+/, `state=${attackerState}`);
   show(`[state検証=${opt.checkState} PKCE=${opt.usePkce}]`, app.callback('attacker-session', injected));
 }
-// パブリッククライアント（client 認証なし）の code なら、攻撃者は注入せずに /token を直接呼べる
+// パブリッククライアント（client 認証なし）の code なら、攻撃者はクライアントを通さずに /token を直接呼べる
 for (const usePkce of [false, true]) {
   const as = makeAS(); const app = makeClient(as, { usePkce });
   const code = new URL(as.authorize({ ...app.start('victim-session'), user: 'victim' }).location).searchParams.get('code');
@@ -138,7 +138,7 @@ for (const usePkce of [false, true]) {
   show(`[パブリッククライアント PKCE=${usePkce}] 攻撃者が /token を直接呼ぶ`, r.error ?? 'access_token 発行');
 }
 
-console.log('## PKCE ダウングレード');
+console.log('## PKCE ダウングレードアタック');
 // クライアントは state を使わず、CSRF 対策を PKCE だけに頼っている（RFC 9700 §4.8 の前提）
 for (const opt of [{ pkceDowngrade: true }, { pkceDowngrade: false }, { pkceDowngrade: true, requirePkce: true }]) {
   const as = makeAS(opt); const app = makeClient(as, { checkState: false, usePkce: true });
@@ -161,9 +161,9 @@ console.log('## code の再利用とトークンリクエストの redirect_uri'
   show('redirect_uri を /callback2 に変えて交換', as.token({ client_id: 'app', code: code(), redirect_uri: 'https://app.example/callback2' }).error);
 }
 
-console.log('## mix-up 攻撃');
-// 被害者は攻撃者の認可サーバを選んでログインを始め、攻撃者はその要求を正規の認可サーバへ転送する。
-// 正規の認可サーバの code が、クライアントには「攻撃者の認可サーバの応答」として届く
+console.log('## Mix-Up アタック');
+// 被害者は攻撃者の認可サーバーを選んでログインを始め、攻撃者はその要求を正規の認可サーバーへ転送する。
+// 正規の認可サーバーの code が、クライアントには「攻撃者の認可サーバーの応答」として届く
 for (const checkIss of [false, true]) {
   const honest = makeAS();
   const stolen = [];
@@ -171,5 +171,5 @@ for (const checkIss of [false, true]) {
   const app = makeClient([honest, evil], { checkIss });
   const req = app.start('victim-session', evil);
   const loc = honest.authorize({ ...req, user: 'victim' }).location;
-  show(`[iss検証=${checkIss}]`, `${app.callback('victim-session', loc)}。攻撃者の認可サーバに届いた code ${stolen.length} 個`);
+  show(`[iss検証=${checkIss}]`, `${app.callback('victim-session', loc)}。攻撃者の認可サーバーに届いた code ${stolen.length} 個`);
 }
