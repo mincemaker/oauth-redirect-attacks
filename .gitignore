@@ -24,6 +24,8 @@ node_modules/
 
 # APM dependencies
 apm_modules/
+.agents/
+.github/copilot/
 
 # 転載できない原文は入れない（examples/fetch-sources.mjs で取り直す）
 sources/zenn/*.txt
